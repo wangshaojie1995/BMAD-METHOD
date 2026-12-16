@@ -250,6 +250,7 @@ class RenderSkillTests(unittest.TestCase):
         markdown = _markdown(snap)
         self.assertIsNone(COMPILE_TOKEN.search(markdown), markdown)
         self.assertNotIn("{skill-root}", markdown)
+        self.assertNotIn("{project-root}", markdown)
         if skill_name != "bmad-retrospective":
             artifacts = (project.resolve() / "_bmad-output").as_posix()
             self.assertIn(artifacts, markdown)
@@ -780,9 +781,59 @@ class RenderSkillTests(unittest.TestCase):
         ws = self._workspace()
         skill = self._fixture_skill(ws, '[workflow]\nmessage = ""\n', "{{ workflow.message }}\n")
         literal = "{% if workflow.missing %}\n{{ workflow.missing }} {{ config.missing }} {# note #}\n{% endif %}"
-        literal += '\n{{ rendered("missing.md") }} {skill-root}/detail.md'
+        literal += '\n{{ rendered("missing.md") }} {skill-root}/detail.md {project-root}/notes.md'
         entry = rs.render(ws.project, skill, assignments=[f"workflow.message={literal}"])
-        self.assertEqual(entry.read_text(), literal.replace("{skill-root}", entry.parent.as_posix()) + "\n")
+        bound = literal.replace("{skill-root}", entry.parent.as_posix())
+        self.assertEqual(entry.read_text(), bound.replace("{project-root}", ws.project.resolve().as_posix()) + "\n")
+
+    def test_project_root_binds_in_sources_and_every_customization_shape(self):
+        ws = self._workspace()
+        skill = self._fixture_skill(
+            ws,
+            '[workflow]\nnote = "Log to {project-root}/log.md"\nfacts = ["file:{project-root}/docs/*.md"]\n'
+            '[[workflow.layers]]\nid = "a"\nname = "A"\ninstruction = "Read {project-root}/a.md"\n'
+            '[agent]\n[[agent.menu]]\ncode = "X"\ndescription = "Run {project-root}/x.sh"\n',
+            'Run `uv run "{project-root}/_bmad/scripts/tool.py" --skill "{skill-root}" --project-root "{project-root}"`.\n'
+            "{{ workflow.note }}\n{{ workflow.facts }}\n{{ workflow.layers }}\n{{ agent.menu }}\n"
+            'See {{ rendered("detail.md") }}.\n',
+            **{"detail.md": "Detail under {project-root}.\n"},
+        )
+        entry = rs.render(ws.project, skill)
+        root = ws.project.resolve().as_posix()
+        self.assertEqual(
+            entry.read_text(),
+            f'Run `uv run "{root}/_bmad/scripts/tool.py" --skill "{skill.resolve().as_posix()}" --project-root "{root}"`.\n'
+            f"Log to {root}/log.md\n- file:{root}/docs/*.md\n#### A (`a`)\n\nRead {root}/a.md\n"
+            f"- code: X\n  description: Run {root}/x.sh\nSee {entry.parent.as_posix()}/detail.md.\n",
+        )
+        self.assertEqual((entry.parent / "detail.md").read_text(), f"Detail under {root}.\n")
+        # The generation keys on the project root, so the raw token stays in the recorded inputs.
+        manifest = json.loads((entry.parent / "manifest.json").read_text())
+        self.assertEqual(manifest["inputs"]["project_root"], str(ws.project.resolve()))
+        self.assertEqual(
+            manifest["inputs"]["resolved_values"]["customization.workflow.note"], "Log to {project-root}/log.md"
+        )
+        self.assertEqual(entry.parent.parent, _namespace_dir(ws.project, "fixture"))
+
+    def test_project_root_in_an_outer_workspace_layer_binds_to_the_workspace(self):
+        ws = self._workspace()
+        outer_bmad = ws.outer / "_bmad"
+        (outer_bmad / "custom").mkdir(parents=True)
+        (outer_bmad / "config.toml").write_text(_team_config(ws.outer), encoding="utf-8")
+        skill = self._fixture_skill(
+            ws, '[workflow]\nouter = ""\ninner = ""\n', "{{ workflow.outer }}\n{{ workflow.inner }}\n"
+        )
+        (outer_bmad / "custom" / "fixture.toml").write_text(
+            '[workflow]\nouter = "Read {project-root}/shared.md"\n', encoding="utf-8"
+        )
+        (ws.bmad / "custom" / "fixture.toml").write_text(
+            '[workflow]\ninner = "Read {project-root}/local.md"\n', encoding="utf-8"
+        )
+        entry = rs.render(ws.project, skill)
+        self.assertEqual(
+            entry.read_text(),
+            f"Read {ws.outer.resolve().as_posix()}/shared.md\nRead {ws.project.resolve().as_posix()}/local.md\n",
+        )
 
     def test_jinja2_version_is_part_of_the_generation_identity(self):
         ws = self._workspace()
@@ -1115,16 +1166,11 @@ class RenderSkillTests(unittest.TestCase):
             '[workflow]\non_complete = "ON-COMPLETE-SENTINEL {project-root}"\n',
             encoding="utf-8",
         )
+        expected = f"ON-COMPLETE-SENTINEL {ws.project.resolve().as_posix()}"
         interactive_snap = rs.render(ws.project, skill).parent
-        self.assertIn(
-            "ON-COMPLETE-SENTINEL {project-root}",
-            (interactive_snap / "references" / "build.md").read_text(encoding="utf-8"),
-        )
+        self.assertIn(expected, (interactive_snap / "references" / "build.md").read_text(encoding="utf-8"))
         auto_snap = rs.render(ws.project, skill, assignments=["workflow.mode=auto"]).parent
-        self.assertIn(
-            "ON-COMPLETE-SENTINEL {project-root}",
-            (auto_snap / "references" / "build.md").read_text(encoding="utf-8"),
-        )
+        self.assertIn(expected, (auto_snap / "references" / "build.md").read_text(encoding="utf-8"))
 
     def test_installed_renderer_identity_change_publishes_a_new_generation(self):
         ws = self._workspace()

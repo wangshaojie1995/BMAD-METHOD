@@ -398,16 +398,23 @@ class _TableList(list):
         return _format_markdown_list(["\n".join(f"{key}: {text}" for key, text in table.items()) for table in self])
 
 
-def _bind_customization(value: Any, label: str, destination: Path) -> Any:
-    """Bind `{skill-root}` in customization prose to the generation and wrap lists for insertion."""
-    root = destination.as_posix()
+def _bind_roots(text: str, skill_root: Path, project_root: Path) -> str:
+    return text.replace("{skill-root}", skill_root.as_posix()).replace("{project-root}", project_root.as_posix())
+
+
+def _bind_customization(value: Any, label: str, destination: Path, project_root: Path) -> Any:
+    """Bind `{skill-root}` in customization prose to the generation, `{project-root}` to the project, and wrap lists."""
+
+    def bind(text: str) -> str:
+        return _bind_roots(text, destination, project_root)
+
     if isinstance(value, str):
-        return _Text(value.replace("{skill-root}", root), label)
+        return _Text(bind(value), label)
     if isinstance(value, list):
         if value and all(isinstance(item, dict) for item in value):
-            tables = [{key: text.replace("{skill-root}", root) for key, text in table.items()} for table in value]
+            tables = [{key: bind(text) for key, text in table.items()} for table in value]
             return _TableList(tables) if _keyed_by_code(tables) else _LayerList(tables)
-        return _MarkdownList([item.replace("{skill-root}", root) for item in value])
+        return _MarkdownList([bind(item) for item in value])
     return value
 
 
@@ -501,7 +508,7 @@ class _CustomizationTable(_Table):
             return _CustomizationTable(default, value, path, self._ctx)
         resolved = _resolve_customization_value(value, default, label)
         self._ctx.inputs[label] = resolved
-        return _bind_customization(resolved, label, self._ctx.destination)
+        return _bind_customization(resolved, label, self._ctx.destination, self._ctx.project_root)
 
 
 class _RenderContext:
@@ -600,9 +607,9 @@ def _template_location(error: BaseException, source_names: set[str]) -> str | No
 
 def _render_sources(sources: dict[str, str], skill_dir: Path, context: _RenderContext) -> dict[str, str]:
     """Render every source as a Jinja2 template against the context; return the non-empty outputs."""
-    # Skill sources name their bundled non-Markdown files (scripts, assets)
-    # through {skill-root}; those stay in the installed skill directory.
-    bound = {name: content.replace("{skill-root}", skill_dir.as_posix()) for name, content in sources.items()}
+    # Skill sources name their bundled non-Markdown files (scripts, assets) through {skill-root}, which stay in the
+    # installed skill directory, and project files through {project-root}, the root the generation is keyed by.
+    bound = {name: _bind_roots(content, skill_dir, context.project_root) for name, content in sources.items()}
     environment = jinja2.Environment(
         loader=_SourceLoader(bound),
         undefined=jinja2.StrictUndefined,

@@ -6,7 +6,7 @@ parent: ""   # parent initiative folder name; cut on a standalone epic
 covers: []   # parent CAP-N, E01.., or legacy R<n> IDs this epic owns; cut on a standalone epic
 okrs: []   # OKR-N IDs this epic moves
 invariants: []   # binding INV-N IDs from parent or local invariants
-sources: []   # every input SPEC derived from, paths from {project-root}; re-read on update; never the memlog
+sources: []   # every input SPEC derived from, project-relative paths; re-read on update; never the memlog
 companions: []   # files downstream reads beside this epic (`prd-epic`, `DESIGN.md`, `EXPERIENCE.md`, `arch-epic`, `contract.yaml`)
 after: []   # sibling epic folders this whole epic waits on; story order lives in tickets.toml
 # status: in-progress | done | dropped  (added when the first ticket starts)
@@ -71,7 +71,7 @@ risk: [low|medium|high; best guess until sliced, then stories' highest]
 
 ## References
 
-<!-- `type — location, section`, using `{project-root}`-relative paths or URLs. -->
+<!-- `type — location, section`, using project-relative paths or URLs. -->
 
 - [parent — path/to/initiative.md, section Capabilities]
 - [prd — path/to/prd-epic.md, section Requirements]
